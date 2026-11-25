@@ -785,7 +785,7 @@ namespace Sb_cold
 
                 if (s_sw < TF(0) && qr[ij] > TF(0) && ql[ij] < q_crit<TF>)
                 {
-                    const TF D_vtp = diffusivity(T[ij], p[k]);
+                    const TF D_vtp = diffusivity(T[ij], p[ij]);
 
                     // Note that 2*pi is correct, because c_r = 1/2 is assumed
                     const TF g_d =
@@ -1103,7 +1103,7 @@ namespace Sb_cold
             TF* const restrict dep_hail,
             // 2D input:
             const TF* const restrict T,
-            const TF p,
+            const TF* const restrict p,
             const TF dt,
             Particle<TF>& ice,
             Particle<TF>& snow,
@@ -1136,7 +1136,7 @@ namespace Sb_cold
                     const TF e_d  = qv[ij] * Constants::Rv<TF> * T[ij];
                     const TF e_si = tmf::esat_ice(T[ij]);    // e_es(T_a) in ICON = sat_pres_ice
                     s_si[ij] = e_d / e_si - TF(1);           // Supersaturation over ice
-                    const TF D_vtp = diffusivity(T[ij], p);  // D_v = 8.7602e-5 * T_a**(1.81) / p_a
+                    const TF D_vtp = diffusivity(T[ij], p[ij]);  // D_v = 8.7602e-5 * T_a**(1.81) / p_a
                     g_i[ij] = TF(4) * Constants::pi<TF> / ( fm::pow2(Constants::Ls<TF>) /
                             (K_T<TF> * Constants::Rv<TF> * fm::pow2(T[ij])) +
                             Constants::Rv<TF> * T[ij] / (D_vtp * e_si) );
@@ -2756,7 +2756,7 @@ namespace Sb_cold
             const TF graupel_nm2,
             const TF graupel_g1,
             const TF graupel_g2,
-            const TF pa,
+            const TF* const restrict pa,
             const TF dt,
             const int istart, const int iend,
             const int jstart, const int jend,
@@ -2791,7 +2791,7 @@ namespace Sb_cold
                     const TF qi_a = qi[ij] + qs[ij];
 
                     //if (luse_dmin_wetgrowth_table)
-                    const TF d_trenn = dmin_wg_gr_ltab_equi(pa, Ta[ij], qw_a, qi_a, ltabdminwgg);
+                    const TF d_trenn = dmin_wg_gr_ltab_equi(pa[ij], Ta[ij], qw_a, qi_a, ltabdminwgg);
                     //else
                     //    d_trenn = dmin_wetgrowth_fun(p_a,T_a,qw_a,qi_a);
                     //end if;
@@ -3222,7 +3222,7 @@ namespace Sb_cold
             Particle<TF>& ice,
             bool use_prog_in,
             const int nuc_i_typ,
-            const TF p,
+            const TF* const restrict p,
             const TF dt,
             const int afrac_stride,
             const int istart, const int iend,
@@ -3409,11 +3409,11 @@ namespace Sb_cold
                                     (Constants::Rd<TF> * Ta[ij]);
                         const TF acoeff2 = TF(1) / n_sat;
                         const TF acoeff3 =
-                            (fm::pow2(Constants::Ls<TF>) * M_w * ma_w) / (Constants::cp<TF> * p * Ta[ij] * M_a);
+                            (fm::pow2(Constants::Ls<TF>) * M_w * ma_w) / (Constants::cp<TF> * p[ij] * Ta[ij] * M_a);
 
                         // Coeffs of depositional growth equation;
                         const TF bcoeff1 = flux * svol * n_sat * (ssi - TF(1));
-                        const TF bcoeff2 = flux / diffusivity(Ta[ij], p);
+                        const TF bcoeff2 = flux / diffusivity(Ta[ij], p[ij]);
 
                         // Pre-existing ice crystals included as reduced updraft speed;
                         const TF ri_dot = bcoeff1 / (TF(1) + bcoeff2 * r_i);

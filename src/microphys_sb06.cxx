@@ -1024,8 +1024,10 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
 
     timer.start("exec_total");
 
-    const std::vector<TF>& p = thermo.get_basestate_vector("p");
-    const std::vector<TF>& exner = thermo.get_basestate_vector("exner");
+    const bool pressure_is_3d = thermo.pressure_is_3d();
+
+    const std::vector<TF>& p = thermo.get_basestate_vector("p", pressure_is_3d);
+    // const std::vector<TF>& exner = thermo.get_basestate_vector("exner");
 
     // TMP/HACK BvS
     //const std::vector<TF>& rho = thermo.get_basestate_vector("rho");
@@ -1307,9 +1309,21 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
     auto thl_slice = fields.get_tmp_xy();
     auto T_slice = fields.get_tmp_xy();
     auto w_slice = fields.get_tmp_xy();
+    auto p_slice = fields.get_tmp_xy();
 
     for (int k=gd.kend-1; k>=gd.kstart; --k)
     {
+        if (!pressure_is_3d)
+            Sb_common::fill_slice((*p_slice).data(), p[k],
+                                  gd.istart, gd.iend,
+                                  gd.jstart, gd.jend,
+                                  gd.icells, gd.ijcells, k);
+        else
+            Sb_common::copy_slice((*p_slice).data(), p.data(),
+                                  gd.istart, gd.iend,
+                                  gd.jstart, gd.jend,
+                                  gd.icells, gd.ijcells, k);
+
         const TF rdzdt = TF(0.5) * gd.dzi[k] * dt;
 
         // copy 3D thl, qt, and w to 2D slices and do partial integration of dynamic tendencies
@@ -1352,10 +1366,14 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
             for (int j = gd.jstart; j < gd.jend; j++)
                 for (int i = gd.istart; i < gd.iend; i++) {
                     const int ij = i + j * gd.jstride;
+                    const int ijk = i + j*gd.icells + k*gd.jcells;
+                    const TF p_loc = (*p_slice).data()[ij];
+                    const TF exn_loc = Thermo_moist_functions::exner(p_loc);
+
                     tmf::Struct_sat_adjust<TF> ssa = tmf::sat_adjust<TF, sw_satadjust>(
                             (*thl_slice).data()[ij],
-                            (*qt_slice).data()[ij], p[k],
-                            exner[k]);
+                            (*qt_slice).data()[ij], p_loc,
+                            exn_loc);
 
                     (*ql_old).data()[ij] = ssa.ql;
                     (*ql_new).data()[ij] = ssa.ql;
@@ -1717,7 +1735,7 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
                     ice,
                     use_prog_in,
                     nuc_i_typ,
-                    p[k], TF(dt),
+                    (*p_slice).data(), TF(dt),
                     dim1_afrac,
                     gd.istart, gd.iend,
                     gd.jstart, gd.jend,
@@ -1769,7 +1787,7 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
                     hydro_types.at("qh").tmp1,
                     // 2D input:
                     (*T_slice).data(),
-                    p[k], TF(dt),
+                    (*p_slice).data(), TF(dt),
                     ice,
                     snow,
                     graupel,
@@ -1956,7 +1974,7 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
                     graupel_nm2,
                     graupel_g1,
                     graupel_g2,
-                    p[k], TF(dt),
+                    (*p_slice).data(), TF(dt),
                     gd.istart, gd.iend,
                     gd.jstart, gd.jend,
                     gd.icells);
@@ -2378,7 +2396,7 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
                 (*qv_new).data(),
                 (*ql_new).data(),
                 (*T_slice).data(),
-                p.data(),
+                (*p_slice).data(),
                 rain_coeffs,
                 cloud,
                 rain,
@@ -2600,8 +2618,7 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
                 (*qv_new).data(),
                 (*thl_slice).data(),
                 dt,
-                p.data(),
-                exner.data(),
+                (*p_slice).data(),
                 gd.istart, gd.iend,
                 gd.jstart, gd.jend,
                 gd.icells, gd.ijcells,
@@ -2663,6 +2680,7 @@ void Microphys_sb06<TF>::exec(Thermo<TF>& thermo, Timeloop<TF>& timeloop, Stats<
     fields.release_tmp_xy(qt_slice);
     fields.release_tmp_xy(T_slice);
     fields.release_tmp_xy(w_slice);
+    fields.release_tmp_xy(p_slice);
 
     fields.release_tmp_xy(tmpxy1);
     fields.release_tmp_xy(tmpxy2);
@@ -2838,7 +2856,7 @@ void Microphys_sb06<TF>::exec_cross(Cross<TF>& cross, Thermo<TF>& thermo, unsign
             thermo.get_thermo_field(*Ta, "T", cyclic, is_stat);
             thermo.get_thermo_field(*ql, "ql", cyclic, is_stat);
             const std::vector<TF>& rho = thermo.get_basestate_vector("rho");
-            const std::vector<TF>& p = thermo.get_basestate_vector("p");
+            const std::vector<TF>& p = thermo.get_basestate_vector("p", false);     // use profile of pressure to determine 850hPa level for cross-section, also when 3d pressure is sued
 
             auto dBZ = fields.get_tmp();
 
@@ -2945,11 +2963,12 @@ template<typename TF>
 void Microphys_sb06<TF>::get_radiation_fields(Thermo<TF>& thermo, Field3d<TF> & ciwp, Field3d<TF> & ni) const
 {
     auto& gd = grid.get_grid_data();
-    const std::vector<TF>& ph = thermo.get_basestate_vector("ph");
     const std::vector<TF>& rho = fields.rhoref;
+    const bool pressure_is_3d = thermo.pressure_is_3d();
 
-    if (sw_ice)
-        Sb_common::calc_radiation_fields(
+    auto calc_radiation_fields_wrapper = [&]<bool swphydro_3d, bool swice>(const std::vector<TF>& ph)
+    {
+        Sb_common::calc_radiation_fields<TF, swphydro_3d, swice>(
                 ciwp.fld.data(),
                 ni.fld.data(),
                 fields.ap.at("qi")->fld.data(),
@@ -2962,41 +2981,63 @@ void Microphys_sb06<TF>::get_radiation_fields(Thermo<TF>& thermo, Field3d<TF> & 
                 gd.igc, gd.jgc, gd.kgc,
                 gd.icells, gd.ijcells,
                 gd.imax, gd.imax*gd.jmax);
+    };
+
+    if (sw_ice)
+    {
+        if(pressure_is_3d)
+            calc_radiation_fields_wrapper.template operator()<true, true>(fields.sd.at("phydroh_3d")->fld);
+        else
+            calc_radiation_fields_wrapper.template operator()<false, true>(thermo.get_basestate_vector("ph"));
+    }
     else
-        Sb_common::calc_radiation_fields_warm(
-                ciwp.fld.data(),
-                ni.fld.data(),
-                ph.data(),
-                rho.data(),
-                gd.istart, gd.iend,
-                gd.jstart, gd.jend,
-                gd.kstart, gd.kend,
-                gd.igc, gd.jgc, gd.kgc,
-                gd.icells, gd.ijcells,
-                gd.imax, gd.imax*gd.jmax);
+    {
+        if(pressure_is_3d)
+            calc_radiation_fields_wrapper.template operator()<true, false>(fields.sd.at("phydroh_3d")->fld);
+        else
+            calc_radiation_fields_wrapper.template operator()<false, false>(thermo.get_basestate_vector("ph"));
+    }
 }
 
 template<typename TF>
 void Microphys_sb06<TF>::get_radiation_columns(Thermo<TF>& thermo, TF* ciwp, TF* ni, std::vector<int>& col_i, std::vector<int>& col_j) const
 {
     auto& gd = grid.get_grid_data();
-    const std::vector<TF>& ph = thermo.get_basestate_vector("ph");
+    const bool pressure_is_3d = thermo.pressure_is_3d();
     const std::vector<TF>& rho = fields.rhoref;
     const int n_cols = col_i.size();
 
-    Sb_common::calc_radiation_columns(
-            ciwp,
-            ni,
-            fields.ap.at("qi")->fld.data(),
-            fields.ap.at("ni")->fld.data(),
-            ph.data(),
-            rho.data(),
-            col_i.data(), 
-            col_j.data(),
-            n_cols,
-            gd.kgc, gd.kstart, gd.kend,
-            gd.icells, gd.ijcells
-            );
+    auto calc_radiation_columns_wrapper = [&]<bool swphydro_3d, bool swice>(const std::vector<TF>& ph)
+    {
+        Sb_common::calc_radiation_columns<TF, swphydro_3d, swice>(
+                ciwp,
+                ni,
+                fields.ap.at("qi")->fld.data(),
+                fields.ap.at("ni")->fld.data(),
+                ph.data(),
+                rho.data(),
+                col_i.data(),
+                col_j.data(),
+                n_cols,
+                gd.kgc, gd.kstart, gd.kend,
+                gd.icells, gd.ijcells
+                );
+    };
+
+    if (sw_ice)
+    {
+        if(pressure_is_3d)
+            calc_radiation_columns_wrapper.template operator()<true, true>(fields.sd.at("phydroh_3d")->fld);
+        else
+            calc_radiation_columns_wrapper.template operator()<false, true>(thermo.get_basestate_vector("ph"));
+    }
+    else
+    {
+        if(pressure_is_3d)
+            calc_radiation_columns_wrapper.template operator()<true, false>(fields.sd.at("phydroh_3d")->fld);
+        else
+            calc_radiation_columns_wrapper.template operator()<false, false>(thermo.get_basestate_vector("ph"));
+    }
 }
 
 

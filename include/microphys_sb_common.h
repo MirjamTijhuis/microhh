@@ -95,6 +95,26 @@ namespace Sb_common
     }
 
     template<typename TF>
+    void fill_slice(
+            TF* const restrict fld_2d,
+            const TF value,
+            const int istart, const int iend,
+            const int jstart, const int jend,
+            const int jstride, const int kstride,
+            const int k)
+    {
+        for (int j = jstart; j < jend; j++)
+#pragma ivdep
+                for (int i = istart; i < iend; i++)
+                {
+                    const int ij = i + j * jstride;
+                    const int ijk = i + j * jstride + k * kstride;
+
+                    fld_2d[ij] = value;
+                }
+    }
+
+    template<typename TF>
     void limit_slice(
             TF* const restrict fld_2d,
             const int istart, const int iend,
@@ -361,7 +381,6 @@ namespace Sb_common
             const TF* const restrict thl_start,
             const double dt,
             const TF* const restrict p,
-            const TF* const restrict exner,
             const int istart, const int iend,
             const int jstart, const int jend,
             const int jstride, const int kstride,
@@ -387,6 +406,7 @@ namespace Sb_common
                 const int ij  = i + j * jstride;
                 const int ijk = i + j * jstride + k*kstride;
                 const TF qt_end = qc_end[ij] + qv_end[ij];
+                const TF exn_loc = Thermo_moist_functions::exner(p[ij]);
 
                 TF thl_end;
                 if (!thl_deep)
@@ -395,27 +415,27 @@ namespace Sb_common
                     const TF dT = -(Ls<TF>/cp<TF>) * qvt[ij] - (Lf<TF>/cp<TF>) * (qrt[ij] + qct[ij]);
                     TF T_end = T_start[ij] + dT;
 
-                    tmf::Struct_sat_adjust<TF> ssa = tmf::sat_adjust_absolute_T<TF>(T_end, qt_end, p[k], qc_end[ij], qv_end[ij], Lv<TF>, cp<TF>);
+                    tmf::Struct_sat_adjust<TF> ssa = tmf::sat_adjust_absolute_T<TF>(T_end, qt_end, p[ij], qc_end[ij], qv_end[ij], Lv<TF>, cp<TF>);
                     T_end = ssa.t;
                     qc_end[ij] = ssa.ql;
 
                     // thl1/D from BF04
-                    thl_end = T_end/exner[k] - Lv<TF>*qc_end[ij]/(cp<TF> * exner[k]);
+                    thl_end = T_end/exn_loc - Lv<TF>*qc_end[ij]/(cp<TF> * exn_loc);
                 }
                 else
                 {
                     // absolute temperature change as in ICON using constant Lv and Lf
                      const TF dT = -(Ls<TF>/cp<TF>) * qvt[ij] - (Lf<TF>/cp<TF>) * (qrt[ij] + qct[ij]);
                      TF T_end = T_start[ij] + dT;
-                     tmf::Struct_sat_adjust<TF> ssa = tmf::sat_adjust_absolute_T<TF>(T_end, qt_end, p[k], qc_end[ij], qv_end[ij], Lv<TF>, cp<TF>);
+                     tmf::Struct_sat_adjust<TF> ssa = tmf::sat_adjust_absolute_T<TF>(T_end, qt_end, p[ij], qc_end[ij], qv_end[ij], Lv<TF>, cp<TF>);
                      T_end = ssa.t;
                      qc_end[ij] = ssa.ql;
 
                     // thl2/E from BF04
-                    thl_end = T_end/exner[k] / (1+ Lv<TF>*qc_end[ij]/(cp<TF> * T_end));
+                    thl_end = T_end/exn_loc / (1+ Lv<TF>*qc_end[ij]/(cp<TF> * T_end));
 
                     // // thl3/F from BF04
-                    // thl_end = T_end/exner[k] / (1+ Lv<TF>*qc_end[ij]/(cp<TF> * std::max(T_end, TF(253))));
+                    // thl_end = T_end/exn_loc / (1+ Lv<TF>*qc_end[ij]/(cp<TF> * std::max(T_end, TF(253))));
 
                      // absolute temperature change as in ICON using T-dependent Lv and Lf
 //                     const TF Lv_T_start = lv1 - lv2 * T_start[ij];
@@ -586,7 +606,7 @@ namespace Sb_common
                 }
     }
 
-    template<typename TF>
+    template<typename TF, bool swphydro_3d, bool swice>
     void calc_radiation_fields(
             TF* restrict ciwp,
             TF* restrict ni_rad,
@@ -602,10 +622,14 @@ namespace Sb_common
             const int jj_nogc, const int kk_nogc)
     {
         // This routine strips off the ghost cells, because of the data handling in radiation.
+        TF dpg_loc;
+
         #pragma omp parallel for
         for (int k=kstart; k<kend; ++k)
         {
-            const TF dpg = (ph[k] - ph[k+1]) / Constants::grav<TF>;
+            if constexpr (!swphydro_3d)
+                dpg_loc = (ph[k] - ph[k+1]) / Constants::grav<TF>;
+
             for (int j=jstart; j<jend; ++j)
             #pragma ivdep
                 for (int i=istart; i<iend; ++i)
@@ -613,45 +637,27 @@ namespace Sb_common
                     const int ijk = i + j*jj + k*kk;
                     const int ijk_nogc = (i-igc) + (j-jgc)*jj_nogc + (k-kgc)*kk_nogc;
 
-                    ciwp[ijk_nogc] = qi[ijk] * dpg;
-                    ni_rad[ijk_nogc] = ni_micro[ijk] * rho[k];       // conversion from kg-1 to m-3
+                    if constexpr (swphydro_3d)
+                        dpg_loc = (ph[ijk] - ph[ijk+kk]) / Constants::grav<TF>;
+
+                    if (swice)
+                    {
+                        ciwp[ijk_nogc] = qi[ijk] * dpg_loc;
+                        ni_rad[ijk_nogc] = ni_micro[ijk] * rho[k];       // conversion from kg-1 to m-3
+                    }
+                    else
+                    {
+                        ciwp[ijk_nogc] = TF(0.);
+                        ni_rad[ijk_nogc] = TF(0.);       // conversion from kg-1 to m-3
+                    }
+
 
                 }
         }
     }
 
-    template<typename TF>
-    void calc_radiation_fields_warm(
-            TF* restrict ciwp,
-            TF* restrict ni_rad,
-            const TF* const restrict ph,
-            const TF* const restrict rho,
-            const int istart, const int iend,
-            const int jstart, const int jend,
-            const int kstart, const int kend,
-            const int igc, const int jgc, const int kgc,
-            const int jj, const int kk,
-            const int jj_nogc, const int kk_nogc)
-    {
-        // This routine strips off the ghost cells, because of the data handling in radiation.
-#pragma omp parallel for
-        for (int k=kstart; k<kend; ++k)
-        {
-            const TF dpg = (ph[k] - ph[k+1]) / Constants::grav<TF>;
-            for (int j=jstart; j<jend; ++j)
-#pragma ivdep
-                    for (int i=istart; i<iend; ++i)
-                    {
-                        const int ijk = i + j*jj + k*kk;
-                        const int ijk_nogc = (i-igc) + (j-jgc)*jj_nogc + (k-kgc)*kk_nogc;
 
-                        ciwp[ijk_nogc] = TF(0.);
-                        ni_rad[ijk_nogc] = TF(0.);       // conversion from kg-1 to m-3
-                    }
-        }
-    }
-
-    template<typename TF>
+    template<typename TF, bool swphydro_3d, bool swice>
     void calc_radiation_columns(
             TF* const restrict ciwp,
             TF* const restrict ni_rad,
@@ -666,13 +672,14 @@ namespace Sb_common
             const int icells, const int ijcells)
     {
         // This routine strips off the ghost cells, because of the data handling in radiation.
-
-        const int ktot = kend-kstart;
+        TF dpg_loc;
 
         #pragma omp parallel for
         for (int k=kstart; k<kend; ++k)
         {
-            const TF dpg = (ph[k] - ph[k+1]) / Constants::grav<TF>;
+            if constexpr (!swphydro_3d)
+                dpg_loc = (ph[k] - ph[k+1]) / Constants::grav<TF>;
+
 
             #pragma ivdep
             for (int n=0; n<n_cols; ++n)
@@ -683,8 +690,20 @@ namespace Sb_common
                 const int ijk = i + j*icells + k*ijcells;
                 const int ijk_out = n + (k-kgc)*n_cols;
 
-                ciwp[ijk_out] = qi[ijk] * dpg;
-                ni_rad[ijk_out] = ni_micro[ijk] * rho[k];    // conversion from kg-1 to m-3
+                if constexpr (swphydro_3d)
+                    dpg_loc = (ph[ijk] - ph[ijk+ijcells]) / Constants::grav<TF>;
+
+                if (swice)
+                {
+                    ciwp[ijk_out] = qi[ijk] * dpg_loc;
+                    ni_rad[ijk_out] = ni_micro[ijk] * rho[k];    // conversion from kg-1 to m-3
+                }
+                else
+                {
+                    ciwp[ijk_out] = TF(0);
+                    ni_rad[ijk_out] = TF(0);
+                }
+
             }
         }
     }
