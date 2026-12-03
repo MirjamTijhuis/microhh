@@ -869,6 +869,9 @@ void Microphys_sb06<TF>::init(Thermo<TF>& thermo)
     for (auto& it : hydro_types)
         if (it.second.is_mass)
             it.second.precip_rate.resize(gd.ijcells);
+
+    std::vector<std::string>& hydrometeorlist = thermo.get_hydrometeorlist();
+    hydrometeorlist = {"qr", "qs", "qg", "qh", "qi"};
 }
 
 template<typename TF>
