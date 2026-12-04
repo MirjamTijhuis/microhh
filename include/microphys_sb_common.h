@@ -606,7 +606,7 @@ namespace Sb_common
                 }
     }
 
-    template<typename TF, bool swphydro_3d, bool swice>
+    template<typename TF, bool swphydro_3d>
     void calc_radiation_fields(
             TF* restrict ciwp,
             TF* restrict ni_rad,
@@ -640,24 +640,39 @@ namespace Sb_common
                     if constexpr (swphydro_3d)
                         dpg_loc = (ph[ijk] - ph[ijk+kk]) / Constants::grav<TF>;
 
-                    if (swice)
-                    {
-                        ciwp[ijk_nogc] = qi[ijk] * dpg_loc;
-                        ni_rad[ijk_nogc] = ni_micro[ijk] * rho[k];       // conversion from kg-1 to m-3
-                    }
-                    else
-                    {
-                        ciwp[ijk_nogc] = TF(0.);
-                        ni_rad[ijk_nogc] = TF(0.);       // conversion from kg-1 to m-3
-                    }
-
-
+                    ciwp[ijk_nogc] = qi[ijk] * dpg_loc;
+                    ni_rad[ijk_nogc] = ni_micro[ijk] * rho[k];       // conversion from kg-1 to m-3
                 }
         }
     }
 
+    template<typename TF>
+    void calc_radiation_fields_warm(
+            TF* restrict ciwp,
+            TF* restrict ni_rad,
+            const int istart, const int iend,
+            const int jstart, const int jend,
+            const int kstart, const int kend,
+            const int igc, const int jgc, const int kgc,
+            const int jj_nogc, const int kk_nogc)
+    {
+        // This routine strips off the ghost cells, because of the data handling in radiation.
+#pragma omp parallel for
+        for (int k=kstart; k<kend; ++k)
+        {
+            for (int j=jstart; j<jend; ++j)
+#pragma ivdep
+                    for (int i=istart; i<iend; ++i)
+                    {
+                        const int ijk_nogc = (i-igc) + (j-jgc)*jj_nogc + (k-kgc)*kk_nogc;
+                        ciwp[ijk_nogc] = TF(0.);
+                        ni_rad[ijk_nogc] = TF(0.);
+                    }
+        }
+    }
 
-    template<typename TF, bool swphydro_3d, bool swice>
+
+    template<typename TF, bool swphydro_3d>
     void calc_radiation_columns(
             TF* const restrict ciwp,
             TF* const restrict ni_rad,
@@ -693,17 +708,32 @@ namespace Sb_common
                 if constexpr (swphydro_3d)
                     dpg_loc = (ph[ijk] - ph[ijk+ijcells]) / Constants::grav<TF>;
 
-                if (swice)
-                {
-                    ciwp[ijk_out] = qi[ijk] * dpg_loc;
-                    ni_rad[ijk_out] = ni_micro[ijk] * rho[k];    // conversion from kg-1 to m-3
-                }
-                else
-                {
-                    ciwp[ijk_out] = TF(0);
-                    ni_rad[ijk_out] = TF(0);
-                }
+                ciwp[ijk_out] = qi[ijk] * dpg_loc;
+                ni_rad[ijk_out] = ni_micro[ijk] * rho[k];    // conversion from kg-1 to m-3
+            }
+        }
+    }
 
+    template<typename TF>
+    void calc_radiation_columns_warm(
+            TF* const restrict ciwp,
+            TF* const restrict ni_rad,
+            const int n_cols,
+            const int kgc, const int kstart, const int kend)
+    {
+        // This routine strips off the ghost cells, because of the data handling in radiation.
+
+#pragma omp parallel for
+        for (int k=kstart; k<kend; ++k)
+        {
+
+#pragma ivdep
+            for (int n=0; n<n_cols; ++n)
+            {
+                const int ijk_out = n + (k-kgc)*n_cols;
+
+                ciwp[ijk_out] = TF(0);
+                ni_rad[ijk_out] = TF(0);
             }
         }
     }
