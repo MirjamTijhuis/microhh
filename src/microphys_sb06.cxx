@@ -89,9 +89,6 @@ Microphys_sb06<TF>::Microphys_sb06(
 
     if (sw_ice)
     {
-        // NOTE: we always add ice as a prognostic field. In case of diagnosed ice
-        //       (`swprognosticice=false`), the prognostic field is overwritten
-        //       with the diagnosed `qi` at the start of `exec()`.
         add_type("qi", "ice", "ice specific humidity", "kg kg-1", is_mass);
         add_type("ni", "ice", "number density ice", "kg-1", !is_mass);
 
@@ -2690,7 +2687,8 @@ void Microphys_sb06<TF>::exec_stats(Stats<TF>& stats, Thermo<TF>& thermo, const 
     const bool is_stat = true;
     const bool cyclic = false;
 
-    const std::vector<TF>& rho = thermo.get_basestate_vector("rho");
+    // const std::vector<TF>& rho = thermo.get_basestate_vector("rho");
+    const std::vector<TF>& rho = fields.rhoref;
 
     // Time series
     for (auto& it : hydro_types)
@@ -2755,7 +2753,7 @@ void Microphys_sb06<TF>::exec_stats(Stats<TF>& stats, Thermo<TF>& thermo, const 
                 &vn->fld.data()[k * gd.ijcells],
                 &fields.sp.at("qr")->fld.data()[k*gd.ijcells],
                 &fields.sp.at("nr")->fld.data()[k*gd.ijcells],
-                ql->fld.data(),
+                &ql->fld.data()[k*gd.ijcells],
                 rho.data(),
                 rain, rain_coeffs,
                 rho_corr,
@@ -2768,27 +2766,98 @@ void Microphys_sb06<TF>::exec_stats(Stats<TF>& stats, Thermo<TF>& thermo, const 
     stats.calc_stats("vqr", *vq, no_offset, no_threshold);
     stats.calc_stats("vnr", *vn, no_offset, no_threshold);
 
-    for (int k=gd.kend-1; k>=gd.kstart; --k)
+    if (sw_ice)
     {
-        // Sedimentation ice types
-        // Density correction fall speeds
-        const TF hlp = std::log(std::max(rho[k], TF(1e-6)) / Sb_cold::rho_0<TF>);
-        const TF rho_corr = std::exp(-Sb_cold::rho_vel<TF> * hlp);
+        for (int k=gd.kend-1; k>=gd.kstart; --k)
+        {
+            // Sedimentation ice types
+            // Density correction fall speeds
+            const TF hlp = std::log(std::max(rho[k], TF(1e-6)) / Sb_cold::rho_0<TF>);
+            const TF rho_corr = std::exp(-Sb_cold::rho_vel<TF> * hlp);
 
-        Sb_cold::sedi_vel_sphere(
-                &vq->fld.data()[k * gd.ijcells],
-                &vn->fld.data()[k * gd.ijcells],
-                &fields.sp.at("qr")->fld.data()[k*gd.ijcells],
-                &fields.sp.at("nr")->fld.data()[k*gd.ijcells],
-                snow, snow_coeffs,
-                rho_corr,
-                gd.istart, gd.iend,
-                gd.jstart, gd.jend,
-                gd.icells);
+            Sb_cold::sedi_vel_sphere(
+                    &vq->fld.data()[k * gd.ijcells],
+                    &vn->fld.data()[k * gd.ijcells],
+                    &fields.sp.at("qs")->fld.data()[k*gd.ijcells],
+                    &fields.sp.at("ns")->fld.data()[k*gd.ijcells],
+                    snow, snow_coeffs,
+                    rho_corr,
+                    gd.istart, gd.iend,
+                    gd.jstart, gd.jend,
+                    gd.icells);
+        }
+
+        stats.calc_stats("vqs", *vq, no_offset, no_threshold);
+        stats.calc_stats("vns", *vn, no_offset, no_threshold);
+
+        for (int k=gd.kend-1; k>=gd.kstart; --k)
+        {
+            // Sedimentation ice types
+            // Density correction fall speeds
+            const TF hlp = std::log(std::max(rho[k], TF(1e-6)) / Sb_cold::rho_0<TF>);
+            const TF rho_corr = std::exp(-Sb_cold::rho_vel<TF> * hlp);
+
+            Sb_cold::sedi_vel_sphere(
+                    &vq->fld.data()[k * gd.ijcells],
+                    &vn->fld.data()[k * gd.ijcells],
+                    &fields.sp.at("qg")->fld.data()[k*gd.ijcells],
+                    &fields.sp.at("ng")->fld.data()[k*gd.ijcells],
+                    graupel, graupel_coeffs,
+                    rho_corr,
+                    gd.istart, gd.iend,
+                    gd.jstart, gd.jend,
+                    gd.icells);
+        }
+
+        stats.calc_stats("vqg", *vq, no_offset, no_threshold);
+        stats.calc_stats("vng", *vn, no_offset, no_threshold);
+
+        for (int k=gd.kend-1; k>=gd.kstart; --k)
+        {
+            // Sedimentation ice types
+            // Density correction fall speeds
+            const TF hlp = std::log(std::max(rho[k], TF(1e-6)) / Sb_cold::rho_0<TF>);
+            const TF rho_corr = std::exp(-Sb_cold::rho_vel<TF> * hlp);
+
+            Sb_cold::sedi_vel_sphere(
+                    &vq->fld.data()[k * gd.ijcells],
+                    &vn->fld.data()[k * gd.ijcells],
+                    &fields.sp.at("qh")->fld.data()[k*gd.ijcells],
+                    &fields.sp.at("nh")->fld.data()[k*gd.ijcells],
+                    hail, hail_coeffs,
+                    rho_corr,
+                    gd.istart, gd.iend,
+                    gd.jstart, gd.jend,
+                    gd.icells);
+        }
+
+        stats.calc_stats("vqh", *vq, no_offset, no_threshold);
+        stats.calc_stats("vnh", *vn, no_offset, no_threshold);
+
+        for (int k=gd.kend-1; k>=gd.kstart; --k)
+        {
+            // Sedimentation ice types
+            // Density correction fall speeds
+            const TF hlp = std::log(std::max(rho[k], TF(1e-6)) / Sb_cold::rho_0<TF>);
+            const TF rho_corr = std::exp(-Sb_cold::rho_vel<TF> * hlp);
+
+            Sb_cold::sedi_vel_sphere(
+                    &vq->fld.data()[k * gd.ijcells],
+                    &vn->fld.data()[k * gd.ijcells],
+                    &fields.sp.at("qi")->fld.data()[k*gd.ijcells],
+                    &fields.sp.at("ni")->fld.data()[k*gd.ijcells],
+                    ice, ice_coeffs,
+                    rho_corr,
+                    gd.istart, gd.iend,
+                    gd.jstart, gd.jend,
+                    gd.icells);
+        }
+
+        stats.calc_stats("vqi", *vq, no_offset, no_threshold);
+        stats.calc_stats("vni", *vn, no_offset, no_threshold);
+
     }
 
-    stats.calc_stats("vqs", *vq, no_offset, no_threshold);
-    stats.calc_stats("vns", *vn, no_offset, no_threshold);
 
     fields.release_tmp(vq);
     fields.release_tmp(vn);
@@ -2837,7 +2906,8 @@ void Microphys_sb06<TF>::exec_cross(Cross<TF>& cross, Thermo<TF>& thermo, unsign
 
             thermo.get_thermo_field(*Ta, "T", cyclic, is_stat);
             thermo.get_thermo_field(*ql, "ql", cyclic, is_stat);
-            const std::vector<TF>& rho = thermo.get_basestate_vector("rho");
+            // const std::vector<TF>& rho = thermo.get_basestate_vector("rho");
+            const std::vector<TF>& rho = fields.rhoref;
             const std::vector<TF>& p = thermo.get_basestate_vector("p");
 
             auto dBZ = fields.get_tmp();
@@ -2966,13 +3036,10 @@ void Microphys_sb06<TF>::get_radiation_fields(Thermo<TF>& thermo, Field3d<TF> & 
         Sb_common::calc_radiation_fields_warm(
                 ciwp.fld.data(),
                 ni.fld.data(),
-                ph.data(),
-                rho.data(),
                 gd.istart, gd.iend,
                 gd.jstart, gd.jend,
                 gd.kstart, gd.kend,
                 gd.igc, gd.jgc, gd.kgc,
-                gd.icells, gd.ijcells,
                 gd.imax, gd.imax*gd.jmax);
 }
 
@@ -2984,19 +3051,26 @@ void Microphys_sb06<TF>::get_radiation_columns(Thermo<TF>& thermo, TF* ciwp, TF*
     const std::vector<TF>& rho = fields.rhoref;
     const int n_cols = col_i.size();
 
-    Sb_common::calc_radiation_columns(
-            ciwp,
-            ni,
-            fields.ap.at("qi")->fld.data(),
-            fields.ap.at("ni")->fld.data(),
-            ph.data(),
-            rho.data(),
-            col_i.data(), 
-            col_j.data(),
-            n_cols,
-            gd.kgc, gd.kstart, gd.kend,
-            gd.icells, gd.ijcells
-            );
+    if (sw_ice)
+        Sb_common::calc_radiation_columns(
+                ciwp,
+                ni,
+                fields.ap.at("qi")->fld.data(),
+                fields.ap.at("ni")->fld.data(),
+                ph.data(),
+                rho.data(),
+                col_i.data(),
+                col_j.data(),
+                n_cols,
+                gd.kgc, gd.kstart, gd.kend,
+                gd.icells, gd.ijcells
+                );
+    else
+        Sb_common::calc_radiation_columns_warm(
+                ciwp,
+                ni,
+                n_cols,
+                gd.kgc, gd.kstart, gd.kend);
 }
 
 
